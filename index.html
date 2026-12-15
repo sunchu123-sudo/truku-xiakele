@@ -704,7 +704,15 @@ async function toggleRecord(key, label) {
     document.getElementById("teacherBanner").textContent = `🔴 正在錄製「${label}」⋯⋯唸完後請再按一次「⏹️ 停止」。`;
     renderTeacherStudio();
   } catch (e) {
-    document.getElementById("teacherBanner").textContent = "⚠️ 這裡無法使用麥克風（分享連結的網頁不允許錄音）。請先用手機或電腦錄好音檔，命名為 bisur.mp3、j1.mp3 這類名稱，再按「📁 批次上傳音檔」；或把這個 HTML 檔下載到電腦，用 Chrome 直接開啟後錄音。"; window.scrollTo({ top: 0, behavior: "smooth" });
+    const n = e && e.name, inApp = /Line\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(navigator.userAgent);
+    const why = inApp ? "這是 LINE／Facebook 內建的瀏覽器，不能錄音。請按右上角選單，改用「Chrome 或 Safari 開啟」。"
+      : !window.isSecureContext ? "這個網址不能錄音，請改開正式網址 https://sunchu123-sudo.github.io/truku-xiakele/ 。"
+      : n === "NotAllowedError" || n === "SecurityError" ? "瀏覽器擋住了麥克風。請點網址列最左邊的圖示（🔒 或 ⚙️）→「麥克風」改成「允許」，重新整理網頁後再錄。若用 Claude 的分享連結開啟，則一律不能錄音，請改開正式網址。"
+      : n === "NotFoundError" || n === "OverconstrainedError" ? "這台電腦找不到麥克風。請插上耳機麥克風（或在 Windows 設定 > 隱私權 > 麥克風 允許瀏覽器使用），或改用手機錄音。"
+      : n === "NotReadableError" ? "麥克風正被其他程式使用（例如 Meet、Teams、LINE 通話），請先關掉那些程式再錄。"
+      : "這個瀏覽器不支援錄音，請改用最新版 Chrome 或 Edge。";
+    document.getElementById("teacherBanner").textContent = `⚠️ 無法錄音：${why}（也可以先用手機錄好，再按「📁 批次上傳音檔」。）`;
+    window.scrollTo({ top: 0, behavior: "smooth" });
     recordingKey = null;
   }
 }
