@@ -3139,11 +3139,11 @@ team.forEach(p => { if (typeof p.turnStartPos !== "number") p.turnStartPos = p.p
     if (!box) {
       host.insertAdjacentHTML("beforebegin", `<div id="cloudPanel" class="mb-4 p-4 rounded-2xl border-2 border-[#2b658f] bg-[#eaf3fb]">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div><p class="font-black text-[#1d4766]">☁️ 雲端錄音（存在這個分享網頁裡，學生打開連結就聽得到）</p>
+          <div><p class="font-black text-[#1d4766]">☁️ 雲端錄音（發布後，學生打開網址就聽得到）</p>
           <p id="cloudInfo" class="text-sm font-bold text-[#2f4f66] mt-1"></p></div>
           <button id="cloudBtn" class="px-4 py-2.5 rounded-xl bg-[#2b658f] text-white font-black cursor-pointer disabled:opacity-50">☁️ 發布到雲端</button>
         </div>
-        <p class="text-xs font-bold text-[#4d6273] mt-2">步驟：每張卡按「🎤 錄音」錄好（分享網頁中會改成開啟手機錄音或選音檔）→ 按 🔊 試聽 → 全部好了再按「☁️ 發布到雲端」。</p>
+        <p class="text-xs font-bold text-[#4d6273] mt-2">步驟：每張卡按「🎤 錄音」→ 唸完按「⏹️ 停止」→ 按 🔊 試聽 → 全部好了再按「☁️ 發布到雲端」。</p>
       </div>`);
       box = document.getElementById("cloudPanel");
       document.getElementById("cloudBtn").onclick = publishCloud;
@@ -3158,10 +3158,59 @@ team.forEach(p => { if (typeof p.turnStartPos !== "number") p.turnStartPos = p.p
     btn.textContent = publishing ? "⏳ 上傳中⋯" : "☁️ 發布到雲端";
   }
 
+  /* ---- 放在 GitHub Pages 時：錄音直接上傳到老師自己的 GitHub 儲存庫 ---- */
+  const GH_TOKEN_KEY = "xiakele_gh_token_v1";
+  function ghRepo() {
+    const m = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
+    if (!m) return null;
+    const seg = location.pathname.split("/").filter(Boolean)[0];
+    return { owner: m[1], repo: seg && !/\.html?$/i.test(seg) ? seg : `${m[1]}.github.io` };
+  }
+  function ghToken(gh) {
+    let saved = null;
+    try { saved = localStorage.getItem(GH_TOKEN_KEY); } catch (e) {}
+    if (saved) return Promise.resolve(saved);
+    return new Promise(done => {
+      ask("🔑 第一次上傳：貼上 GitHub 金鑰", `<div class="text-left text-sm font-bold leading-relaxed">
+        <p>這把金鑰讓這台裝置能把錄音存進你的儲存庫 <b>${esc(gh.owner)}/${esc(gh.repo)}</b>，只需要設定一次。</p>
+        <ol class="list-decimal pl-5 my-2"><li>打開 <a class="underline text-[#2b658f]" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub 建立金鑰頁面</a>。</li>
+        <li>名稱隨意，Expiration 可選 1 年。</li><li>Repository access 選「Only select repositories」，勾選 <b>${esc(gh.repo)}</b>。</li>
+        <li>Permissions → Repository permissions → <b>Contents</b> 改成「Read and write」。</li><li>按 Generate token，複製後貼在下面。</li></ol>
+        <p class="text-xs text-[#7a5a3a]">金鑰只存在這台裝置的瀏覽器裡，請不要在學生的裝置上輸入。</p></div>
+        <input id="ghTok" type="password" autocomplete="off" placeholder="github_pat_⋯" class="w-full p-3 my-2 border-2 rounded-xl text-base">
+        <button id="ghOk" class="${solid} w-full">儲存並上傳</button><button id="ghNo" class="mt-2 underline">取消</button>`);
+      $id("ghOk").onclick = () => {
+        const t = $id("ghTok").value.trim();
+        if (t.length < 20) return;
+        try { localStorage.setItem(GH_TOKEN_KEY, t); } catch (e) {}
+        closeModal(); done(t);
+      };
+      $id("ghNo").onclick = () => { closeModal(); done(null); };
+      $id("ghTok").focus();
+    });
+  }
+  async function ghPut(gh, token, json, retry = true) {
+    const url = `https://api.github.com/repos/${gh.owner}/${gh.repo}/contents/audios.json`;
+    const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" };
+    const cur = await fetch(url + "?ref=main&t=" + Date.now(), { headers, cache: "no-store" });
+    if (cur.status === 401 || cur.status === 403) throw { code: "gh_auth" };
+    const sha = cur.ok ? (await cur.json()).sha : undefined;
+    const body = { message: "更新老師示範錄音", content: btoa(json), branch: "main" };
+    if (sha) body.sha = sha;
+    const res = await fetch(url, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (res.ok) return;
+    if ((res.status === 409 || res.status === 422) && retry) return ghPut(gh, token, json, false);
+    if (res.status === 401 || res.status === 403 || res.status === 404) throw { code: "gh_auth" };
+    throw { code: "upstream_error" };
+  }
+
   async function publishCloud() {
     if (publishing) return;
     const art = await claudeUse("artifact");
-    if (!art) return banner("⚠️ 這裡不是 Claude 的分享網頁，無法直接存到雲端。請按「💾 匯出錄音包」，再到分享網頁的老師後台按「📥 匯入錄音包」，然後發布。");
+    const gh = art ? null : ghRepo();
+    if (!art && !gh) return banner("⚠️ 這個網頁沒有放在網路上，無法上傳。請到 GitHub 網站或 Claude 分享網頁的老師後台操作。");
+    let token = null;
+    if (gh) { token = await ghToken(gh); if (!token) return; }
     publishing = true; renderCloudPanel();
     banner("⏳ 正在整理錄音並上傳到雲端，請稍候⋯");
     try {
@@ -3174,7 +3223,8 @@ team.forEach(p => { if (typeof p.turnStartPos !== "number") p.turnStartPos = p.p
       }
       const payload = { t: Date.now(), audios };
       const json = JSON.stringify(payload);
-      try {
+      if (gh) await ghPut(gh, token, json);
+      else try {
         await art.publish({ "audios.json": { content: json, contentType: "application/json" } });
       } catch (e) {
         if (!["capability_disabled", "capability_removed", "invalid_content", "transform_error"].includes(e && e.code)) throw e;
@@ -3189,10 +3239,13 @@ team.forEach(p => { if (typeof p.turnStartPos !== "number") p.turnStartPos = p.p
       pending = new Set(); savePending();
       snapshot = { ...customAudios };
       await v23Save();
-      banner(`✅ 已把 ${Object.keys(audios).length} 段錄音存到雲端！學生重新打開連結就會聽到老師的發音。`);
+      banner(gh
+        ? `✅ 已把 ${Object.keys(audios).length} 段錄音上傳到 GitHub！大約 2～10 分鐘後，學生重新整理網頁就會聽到老師的發音。`
+        : `✅ 已把 ${Object.keys(audios).length} 段錄音存到雲端！學生重新打開連結就會聽到老師的發音。`);
     } catch (e) {
       const c = e && e.code;
-      if (c === "not_writer" || c === "not_granted" || c === "consent_required") { readOnly = true; banner("⚠️ 只有網頁擁有者（老師本人登入 Claude）可以發布錄音。"); }
+      if (c === "gh_auth") { try { localStorage.removeItem(GH_TOKEN_KEY); } catch (x) {} banner("⚠️ GitHub 金鑰無效或沒有寫入權限，請再按一次「☁️ 發布到雲端」重新貼上金鑰。"); }
+      else if (c === "not_writer" || c === "not_granted" || c === "consent_required") { readOnly = true; banner("⚠️ 只有網頁擁有者（老師本人登入 Claude）可以發布錄音。"); }
       else if (c === "conflict") banner("⚠️ 網頁剛好被更新了，頁面會自動重新整理，請再按一次「☁️ 發布到雲端」。");
       else if (c === "too_large") banner("⚠️ 錄音總長度太長，請把每段錄短一點（單字 2～3 秒、句子 5 秒內）再發布。");
       else if (c === "rate_limited") banner("⚠️ 發布太頻繁了，請等一分鐘再試。");
